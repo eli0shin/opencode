@@ -356,6 +356,23 @@ export namespace Provider {
     return state().then((state) => state.providers)
   }
 
+  function enhanceFetchWithCertificates(existingFetch?: typeof fetch) {
+    const certPath = process.env["NODE_EXTRA_CA_CERTS"]
+    if (!certPath) {
+      return existingFetch || globalThis.fetch
+    }
+    
+    return (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const fetchToUse = existingFetch || globalThis.fetch
+      return fetchToUse(input, {
+        ...init,
+        tls: {
+          ca: [Bun.file(certPath)],
+        },
+      })
+    }
+  }
+
   async function getSDK(provider: ModelsDev.Provider) {
     return (async () => {
       using _ = log.time("getSDK", {
@@ -367,10 +384,14 @@ export namespace Provider {
       const pkg = provider.npm ?? provider.id
       const mod = await import(await BunProc.install(pkg, "beta"))
       const fn = mod[Object.keys(mod).find((key) => key.startsWith("create"))!]
-      const loaded = fn({
+      const providerOptions = s.providers[provider.id]?.options || {}
+      const options = {
         name: provider.id,
-        ...s.providers[provider.id]?.options,
-      })
+        ...providerOptions,
+        fetch: enhanceFetchWithCertificates(providerOptions["fetch"]),
+      }
+      
+      const loaded = fn(options)
       s.sdk.set(provider.id, loaded)
       return loaded as SDK
     })().catch((e) => {
